@@ -1,7 +1,0 @@
-layout-backups/map-layout-20*.json
-.asset-editor-backups/
-node_modules/
-*.tmp
-Thumbs.db
-.DS_Store
-layout-backups/models-before-*/
