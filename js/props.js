@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { toon } from './cat3d.js';
-import { lookUrl } from './look.js';
+import { lookUrl, THEME } from './look.js';
+import { mapAsset } from './maps.js';
 
 const BASE = new URL('../assets/models/props/', import.meta.url).href;
 let catalog = null;
@@ -26,8 +27,10 @@ const resolved = new Map();    // id -> Object3D (불러오기가 끝난 것: �
 export async function loadCatalog() {
   if (catalog) return catalog;
   try {
-    const res = await fetch(BASE + 'catalog.json', { cache: 'no-store' });
-    catalog = res.ok ? (await res.json()).assets ?? [] : [];
+    // 소품 목록은 맵(빌드)마다 다름: assets/maps/<id>/catalog.json. 모델 파일(file)은 assets/models/props/ 공용
+    const res = await fetch(mapAsset('catalog.json'), { cache: 'no-store' });
+    // theme 이 붙은 에셋(예: 크리스마스 고양이 눈사람)은 그 테마 맵에서만 씀
+    catalog = (res.ok ? (await res.json()).assets ?? [] : []).filter(a => !a.theme || a.theme === THEME);
   } catch { catalog = []; }
   return catalog;
 }
@@ -43,6 +46,7 @@ function toonify(root) {
       const t = toon(base.getHex(), { map: m.map ?? null, transparent: m.transparent, alphaTest: m.alphaTest, side: m.side });
       if (t.map) t.map.colorSpace = THREE.SRGBColorSpace;
       t.emissive = t.color.clone().multiplyScalar(COLOR_LIFT); if (t.map) t.emissiveMap = t.map;
+      if (m.name?.startsWith('glow_') && m.emissive) { t.emissive = m.emissive.clone(); t.emissiveIntensity = m.emissiveIntensity ?? 1; }   // 스스로 빛나는 재질 (트리 꼬마전구)
       // 텍스처(Meshy 등)도 단색 에셋처럼 파스텔 쪽으로: 텍스처 색을 흰색 쪽으로 조금 옮기고 채도를 살짝 낮춤
       if (t.map && (TEX_DESAT || TEX_PASTEL || TEX_LIFT)) {
         t.emissive.setScalar(TEX_LIFT);

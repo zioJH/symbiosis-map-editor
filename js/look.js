@@ -13,14 +13,31 @@ const LOOKS = [
 ];
 const q = new URLSearchParams(location.search);
 const current = LOOKS.find(l => l.id === (q.get('look') || '')) ?? LOOKS[0];
+// 테마 맵 (2026-12-03): christmas/index.html 이 NV_THEME='christmas' 를 정함 (또는 ?theme=christmas).
+// assets/themes/<테마>/files.json 에 있는 파일만 테마 버전으로 바꿔 끼우고, 나머지는 원래 맵 파일 그대로.
+const THEMES = { christmas: 'themes/christmas/' };
+import { MAP } from './maps.js';
+const themeId = globalThis.NV_THEME || q.get('theme') || MAP.theme || '';   // 편집기: 고른 맵(?map=)의 테마
+export const THEME = THEMES[themeId] ? themeId : '';
+let themeList = new Set();
 export const LOOK_BEFORE = current.id === 'before';
 let list = new Set();
 export async function loadLook() {
+  if (THEME) {
+    try { themeList = new Set(await (await fetch(new URL('../assets/' + THEMES[THEME] + 'files.json', import.meta.url), { cache: 'no-store' })).json()); }
+    catch { themeList = new Set(); }
+  }
   if (!current.dir) return;
   try { list = new Set(await (await fetch(new URL('../assets/' + current.dir + (current.files ?? 'files.json'), import.meta.url), { cache: 'no-store' })).json()); }
   catch { list = new Set(); }
 }
-export const lookUrl = rel => new URL('../assets/' + (current.dir && list.has(rel) ? current.dir : '') + rel, import.meta.url).href;
+// 에셋 주소에 배포 버전(index.html 의 ?v=map-…)을 붙임: 파일을 바꿔 올리면 브라우저가 예전 파일을 캐시에서 꺼내 쓰지 않게
+const BUILD = new URL(import.meta.url).searchParams.get('v') || '';
+export const lookUrl = rel => {
+  const u = new URL('../assets/' + (current.dir && list.has(rel) ? current.dir : themeList.has(rel) ? THEMES[THEME] : '') + rel, import.meta.url);
+  if (BUILD) u.searchParams.set('v', BUILD);
+  return u.href;
+};
 export function addLookToggle() {
   const bar = document.createElement('div');
   Object.assign(bar.style, { position: 'fixed', left: '12px', bottom: '12px', zIndex: 9999, display: 'flex', gap: '4px', padding: '4px',

@@ -6,10 +6,11 @@
 //   ③ 내려받기(map-layout.json). GitHub Pages처럼 서버가 없는 곳에서는 ②·③으로 저장하고, 받은 파일을 저장소에 넣음
 import * as THREE from 'three';
 import { getMapLayout, normalizeLayout, PLACE_IDS, PLACE_LABELS, PEN_MAX, PLACE_LOOKS, LOOK_LABELS, GARDEN, isGarden, MAP_BOUNDS } from './map-layout.js';
-const DRAFT_KEY = 'mapLayoutDraft';
-const AUTOSAVE_KEY = 'mapLayoutAutosave';   // 저장 안 한 편집본을 브라우저에 자동 보관 (탭을 닫아도 다음에 이어서)
+const DRAFT_KEY = 'mapLayoutDraft:' + MAP_ID;   // main.js와 같은 키
+const AUTOSAVE_KEY = 'mapLayoutAutosave:' + MAP_ID;   // 저장 안 한 편집본을 브라우저에 자동 보관 (맵마다 따로)
 const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 import { loadCatalog, thumbUrl, catalogEntry, makeProp, propCollider, assetScale, renderThumb } from './props.js';
+import { MAPS, MAP_ID, MAP } from './maps.js';
 
 const STEP_ROT = Math.PI / 12;   // 15도
 const BOUNDS = MAP_BOUNDS;
@@ -208,7 +209,8 @@ class MapEditor {
     this.groundAt(e);
     const owner = new Map();
     const targets = [];
-    for (const o of this.w.propObjects) { targets.push(o); owner.set(o, { kind: 'prop', i: o.userData.propIndex }); }
+    // 테마 추가 소품(themes/<테마>/props-extra.json, 예: 크리스마스 눈사람 고양이)은 배치 파일에 없으므로 선택 안 됨
+    for (const o of this.w.propObjects) { if (o.userData.themeExtra) continue; targets.push(o); owner.set(o, { kind: 'prop', i: o.userData.propIndex }); }
     for (const id of PLACE_IDS) for (const o of this.w.placeObjects[id] ?? []) { targets.push(o); owner.set(o, { kind: 'place', id }); }
     // 흙길은 넓어서 빈 땅 드래그(화면 이동)를 방해하므로 '흙길 고치기'를 켰을 때만 선택
     if (this.pathEdit) this.w.pathMeshes.forEach((m, i) => { targets.push(m); owner.set(m, { kind: 'path', i }); });
@@ -439,7 +441,7 @@ class MapEditor {
   async saveToServer(text) {
     if (!LOCAL) return null;
     try {
-      const res = await fetch('/__save-layout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text });
+      const res = await fetch('/__save-layout?map=' + encodeURIComponent(MAP_ID), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || res.status);
       return true;
@@ -466,7 +468,7 @@ class MapEditor {
   async save({ pick = false, forceDownload = false } = {}) {
     const text = this.serialize();
     if (forceDownload) { this.download(text); this.markSaved('map-layout.json을 내려받았어요. 저장소의 godot/assets/web/map-layout.json 자리에 넣어 주세요.'); this.refresh(); return; }
-    if (!pick && await this.saveToServer(text)) { this.markSaved('저장했어요 · assets/map-layout.json'); this.refresh(); return; }
+    if (!pick && await this.saveToServer(text)) { this.markSaved(`저장했어요 · assets/${MAP.dir}map-layout.json`); this.refresh(); return; }
     const name = await this.saveToFile(text, pick);
     if (name === 'cancel') { this.toast('저장을 취소했어요.'); return; }
     if (name) { this.markSaved(`저장했어요 · ${name}`); this.refresh(); return; }
@@ -501,7 +503,7 @@ body.map-editing #tabs, body.map-editing #hint, body.map-editing #touchStick, bo
 #mapEditor .assets { display:grid; grid-template-columns:repeat(3,1fr); gap:6px }
 #mapEditor .asset { display:flex; flex-direction:column; align-items:center; padding:4px; font-size:11px; text-align:center; min-height:84px }
 #mapEditor .asset img { width:56px; height:56px; object-fit:contain } #mapEditor .asset .noimg { width:56px; height:56px; display:grid; place-items:center; font-size:24px }
-#mapEditor label { display:flex; gap:6px; align-items:center } #mapEditor input[type=number] { width:64px; font:inherit }
+#mapEditor label { display:flex; gap:6px; align-items:center } #mapEditor input[type=number] { width:64px; font:inherit } #mapEditor select { font:inherit; flex:1; min-width:0 }
 #mapEditor input[type=range] { flex:1 } #mapEditor .warn { color:#c0392b; font-size:12px } #mapEditor .muted { color:#9a8470; font-size:12px }
 #mapEditorToast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:#5a4332; color:#fff; padding:8px 14px; border-radius:12px; z-index:70; font:13px 'Malgun Gothic',sans-serif }`;
     document.head.appendChild(style);
@@ -509,9 +511,11 @@ body.map-editing #tabs, body.map-editing #hint, body.map-editing #touchStick, bo
     el.id = 'mapEditor';
     el.innerHTML = `
 <h2>🛠️ 냥냥 빌리지 맵 편집기</h2>
-<div class="row"><button class="primary" data-a="save" title="Ctrl+S">💾 저장</button><button data-a="undo">↶ 되돌리기</button><button data-a="redo">↷</button>${LOCAL ? '<a href="./asset-editor.html" target="_blank" rel="noopener">에셋 추가·교체</a>' : ''}<a href="./index.html"><button type="button">▶ 플레이로</button></a></div>
+<label>맵 <select data-a="map">${Object.entries(MAPS).map(([id, m]) => `<option value="${id}" ${id === MAP_ID ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></label>
+<div class="muted">${esc(MAP.note)}<br>반영할 곳: ${esc(MAP.target)}</div>
+<div class="row"><button class="primary" data-a="save" title="Ctrl+S">💾 저장</button><button data-a="undo">↶ 되돌리기</button><button data-a="redo">↷</button>${LOCAL ? '<a href="./asset-editor.html" target="_blank" rel="noopener">에셋 추가·교체</a>' : ''}<a href="./index.html?map=${MAP_ID}"><button type="button">▶ 플레이로</button></a></div>
 <div class="row"><button data-a="open">📂 파일 불러오기</button><button data-a="saveas">💾 다른 파일로…</button><button data-a="download">⬇ 내려받기</button><button data-a="copy">📋 JSON 복사</button></div>
-<div class="muted">${LOCAL ? '저장 → 이 폴더의 assets/map-layout.json' : '저장 → 처음 한 번 저장소의 <b>godot/assets/web/map-layout.json</b>을 고르면 이후엔 같은 파일에 덮어써요 (Chrome·Edge). 다른 브라우저는 내려받기.'}</div>
+<div class="muted">${LOCAL ? `저장 → 이 폴더의 assets/${esc(MAP.dir)}map-layout.json` : '저장 → 처음 한 번 저장소의 <b>godot/assets/web/map-layout.json</b>을 고르면 이후엔 같은 파일에 덮어써요 (Chrome·Edge). 다른 브라우저는 내려받기.'}</div>
 <div class="muted" data-status></div>
 <div data-info></div>
 <h3>장소 (옮기기만 가능)</h3><div class="row" data-places></div>
@@ -533,6 +537,11 @@ body.map-editing #tabs, body.map-editing #hint, body.map-editing #touchStick, bo
     });
     el.addEventListener('change', e => {
       const t = e.target;
+      if (t.dataset.a === 'map') {   // 다른 맵으로: 저장 안 한 변경은 자동 보관됨(다음에 이어서). 페이지를 다시 불러옴
+        if (t.value === MAP_ID) return;
+        if (this.dirty() && !confirm('저장하지 않은 변경이 있어요. 브라우저에 보관해 두고 다른 맵으로 갈까요?')) { t.value = MAP_ID; return; }
+        this.autosave(); this.reloading = true; const u = new URL(location.href); u.searchParams.set('map', t.value); u.searchParams.set('edit', '1'); location.href = u.href; return;
+      }
       if (t.dataset.a === 'pathedit') { this.pathEdit = t.checked; if (!t.checked && this.sel?.kind === 'path') this.select(null); return; }
       if (t.dataset.a === 'decor') { this.snapshot(); this.layout.randomDecor = t.checked; this.refresh(); return; }
       if (t.dataset.f) this.setField(t.dataset.f, t.value);

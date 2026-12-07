@@ -10,10 +10,12 @@ import {findPath,segmentClear} from './navigation.js';
 import { getMapLayout, PEN_MAX, GARDEN, isGarden, MAP_BOUNDS } from './map-layout.js';
 import { makeTerrain } from './terrain.js';
 const SLOPE_UV = 0.7;   // 경사면 텍스처 펼침 비율 (0이면 예전처럼 위에서 수직 투영)
-import { lookUrl } from './look.js';
+import { lookUrl, THEME } from './look.js';
+import { Ambient } from './ambient.js';
 import { loadCatalog, makeProp, propCollider, propNow, catalogEntry, assetScale } from './props.js';
 import { buildHuman } from './model-human.js';
 import { buildNpcCharacter } from './npc-models.js';
+import { buildGrandma, GRANDMA_OFFSET } from './grandma.js';
 
 // 에셋 복제본은 지오메트리·재질을 공유하므로, 우리를 다시 만들 때 dispose 전에 떼어 냄
 function detachShared(root) {
@@ -23,6 +25,36 @@ function detachShared(root) {
 }
 
 const CAT_SCALE = 0.7;
+/* 둥근 바닥: 가장자리까지 거리(정점마다). 원판은 중심 정점 1개 + 둘레라서 거리는 선형으로 보간됨 */
+function edgeAttr(g, r) {
+  const P = g.attributes.position, a = new Float32Array(P.count);
+  for (let i = 0; i < P.count; i++) a[i] = r - Math.hypot(P.getX(i), P.getZ(i));
+  g.setAttribute('edgeDist', new THREE.BufferAttribute(a, 1));
+}
+/* 길 가장자리 들쭉날쭉하게: 가장자리에서 일정 거리 안쪽은 월드 좌표 노이즈로 잘라 냄 → 아래 눈 바닥이 드러남 */
+function softEdge(mat, amp = 0.55, soft = 0.32) {
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.edgeAmp = { value: amp };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float edgeDist; varying float vEdge; varying vec2 vWXZ;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = edgeDist; vWXZ = (modelMatrix * vec4(position, 1.0)).xz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+uniform float edgeAmp; varying float vEdge; varying vec2 vWXZ;
+float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+float nz = vn(vWXZ * 0.9) * 0.6 + vn(vWXZ * 2.6) * 0.3 + vn(vWXZ * 7.0) * 0.1;
+float thr = edgeAmp * (0.15 + nz);
+float edgeA = smoothstep(thr, thr + edgeSoft, vEdge);   // 가장자리 띠: 길이 점점 옅어져 아래 눈이 비침 (교차로에선 다른 길이 비쳐서 티 안 남)
+if (edgeA < 0.02) discard;`)
+      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= edgeA;');
+    sh.uniforms.edgeSoft = { value: soft };
+    sh.fragmentShader = sh.fragmentShader.replace('uniform float edgeAmp;', 'uniform float edgeAmp; uniform float edgeSoft;');
+  };
+  mat.transparent = true;
+  mat.customProgramCacheKey = () => 'softEdge' + amp + '/' + soft;
+  mat.needsUpdate = true;
+}
 // 집사 이동 속도(게임 단위/초). 예전 6.2 → Blender 캐릭터 걷기 동작과 어울리게 줄임
 const PLAYER_SPEED = 3.8;
 const LAWN = 0;   // 둥근 마당 잔디 바닥 두께 (0 = 바닥 없음, 마을 잔디 그대로)
@@ -74,11 +106,12 @@ export class World {
     this.canvas = canvas; this.hooks = hooks;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    this.renderer.setClearColor(0xbfe6f5);
+    const xmas = THEME === 'christmas';   // 크리스마스 맵: 겨울 하늘색 (내리는 눈은 12/4에 뺌)
+    this.renderer.setClearColor(xmas ? 0xc9dceb : 0xbfe6f5);
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(0xd8f0f0, 45, 95);
+    this.scene.fog = new THREE.Fog(xmas ? 0xe3ecf3 : 0xd8f0f0, 45, 95);
     addLights(this.scene);
-    this.camera = new THREE.PerspectiveCamera(36, 1, 0.1, 200);
+    this.camera = new THREE.PerspectiveCamera(36, 1, 1.2, 200);   // near 0.1 → 1.2: 깊이 정밀도 ↑ (일부 그래픽카드에서 바닥끼리 깜빡이던 문제). 카메라는 늘 7m 넘게 떨어져 있음
     this.clock = new THREE.Clock();
     this.colliders = []; this.zones = []; this.pens = {}; this.catObjs = new Map(); this.npcAvatars = []; this.pulsers = [];
     this.keys = {}; this.target = null; this.enabled = true; this.inside = {}; this.stick = { x: 0, y: 0 };
@@ -90,7 +123,9 @@ export class World {
     const start = this.layout.places.player;
     this.player.position.set(start.x, this.T(start.x, start.z), start.z); this.scene.add(this.player);
     this.placeObjects.player = [this.player];
+    this.ambient = new Ambient(this.scene);
     this.propsReady = this.loadProps(this.layout.props);
+    this.ambient.setHouses();
     this.camPos = new THREE.Vector3(); this.snapCamera();
     this.bind();
     this.resize();
@@ -156,12 +191,16 @@ export class World {
     if (this.layout.ground?.path && !this.roadMats.road) {   // 흙길 텍스처: 띠 너비 1칸, 길이 방향으로 반복
       this.roadMats.road = this.roadMats.sand.clone(); this.roadMats.road.color.set(0xffffff);
       const rm = this.roadMats.road; this.groundTex(this.layout.ground.path, 1, 1, t => { rm.map = t; rm.needsUpdate = true; });   // 반복 크기는 UV(월드 좌표)에서 정함
+      if (THEME === 'christmas') softEdge(rm, 0.32, 0.22);   // 겨울: 길 가장자리를 눈이 불규칙하게 덮음 (모동숲 길 타일처럼)
     }
     // 바닥 무늬를 월드 좌표에 고정: 길·광장 조각이 겹치거나 만나는 곳에서도 무늬가 이어짐 (tile = 그림 한 장이 덮는 칸 수)
     const PATH_TILE = 3.2, PLAZA_TILE = 5, GRASS_TILE = 7;
     const worldUV = (g, ox, oz, tile) => { const P = g.attributes.position, uv = new Float32Array(P.count * 2); for (let i = 0; i < P.count; i++) { uv[i * 2] = (P.getX(i) + ox) / tile; uv[i * 2 + 1] = -(P.getZ(i) + oz) / tile; } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); return g; };
-    const M = this.roadMats, add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); this.scene.add(m); this.roadMeshes.push(m); return m; };
-    const disc = (r, mat, x, y, z, tile) => { const g = new THREE.CircleGeometry(r, 48); g.rotateX(-Math.PI / 2); if (tile) worldUV(g, x, z, tile); return add(g, mat, x, y + this.T(x, z), z); };
+    // 길 조각끼리 겹치는 곳(교차로)이 번쩍이지 않게: 길은 깊이를 안 쓰고 정해진 순서로 덮어 그림(renderOrder 1), 광장·잔디 원은 그 위(2)
+    for (const m of [this.roadMats.road, this.roadMats.sand]) if (m) m.depthWrite = false;
+    const M2 = this.roadMats, add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.renderOrder = (mat === M2.road || mat === M2.sand) ? 1 : 2; this.scene.add(m); this.roadMeshes.push(m); return m; };
+    const M = M2;
+    const disc = (r, mat, x, y, z, tile) => { const g = new THREE.CircleGeometry(r, 48, 0, Math.PI * 2); g.rotateX(-Math.PI / 2); if (tile) worldUV(g, x, z, tile); edgeAttr(g, r); return add(g, mat, x, y + this.T(x, z), z); };
     const G = this.layout.ground ?? {};
     // 텍스처를 쓰는 둥근 바닥은 크기마다 반복 횟수가 달라 재질을 따로 만듦
     const texMat = (base, name, r, tile) => {
@@ -171,31 +210,32 @@ export class World {
       return m;
     };
     for (const q of plazas) {
-      if (q.kind === 'grass') disc(q.r, texMat(M.grass, G.grass, q.r, 7), q.x, 0.012, q.z, GRASS_TILE);
-      else if (q.kind === 'lawn') { disc(q.r + 0.3, M.stoneRim, q.x, 0.04, q.z); disc(q.r, texMat(M.grass, G.grass, q.r, 7), q.x, 0.044, q.z, GRASS_TILE); }
+      if (q.kind === 'grass') disc(q.r, texMat(M.grass, G.grass, q.r, 7), q.x, 0.02, q.z, GRASS_TILE);
+      else if (q.kind === 'lawn') { disc(q.r + 0.3, M.stoneRim, q.x, 0.04, q.z); disc(q.r, texMat(M.grass, G.grass, q.r, 7), q.x, 0.06, q.z, GRASS_TILE); }
       else if (q.kind === 'stone') { disc(q.r + (M.road ? 1.2 : 0.45), M.road ?? M.stoneRim, q.x, 0.03, q.z, PATH_TILE);   // 테두리는 흙길로 (키아트: 돌바닥이 고리 길로 이어짐)
-        disc(q.r, texMat(M.stone, G.plaza, q.r, 4), q.x, 0.034, q.z, PLAZA_TILE); }
+        disc(q.r, texMat(M.stone, G.plaza, q.r, 4), q.x, 0.045, q.z, PLAZA_TILE); }
       else if (q.kind === 'paw') {   // 발바닥 돌 타일 (둥근 그림 한 장, 반복 없음)
         const m = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: M.stone.gradientMap, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide });
         if (G.paw) this.groundTex(G.paw, 1, 1, t => { t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; m.map = t; m.needsUpdate = true; });
-        disc(q.r, m, q.x, 0.05, q.z);
+        disc(q.r, m, q.x, 0.07, q.z);
       }
-      else disc(q.r, M.sand, q.x, 0.022, q.z);
+      else disc(q.r, M.sand, q.x, 0.03, q.z);
     }
     for (const r of roads) {
       const curve = new THREE.CatmullRomCurve3(r.pts.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal');
       // 길 띠를 가로로도 촘촘히 나누고, 바닥 격자(0.5칸) 사이 높이 중 가장 높은 값에 맞춤 → 절벽 가장자리·계단 비탈에서 잔디가 길을 뚫고 올라오지 않음
-      const n = Math.max(8, Math.ceil(curve.getLength() / 0.3)), C = Math.max(2, Math.ceil(r.w / 0.35)), pos = [], idx = [], uvs = [];
+      const n = Math.max(8, Math.ceil(curve.getLength() / 0.3)), C = Math.max(4, Math.ceil(r.w / 0.25)), pos = [], idx = [], uvs = [], edge = [];
       const hAt = (x, z) => Math.max(this.T(x, z), this.groundMeshY(x, z), this.groundMeshY(x + 0.18, z), this.groundMeshY(x - 0.18, z), this.groundMeshY(x, z + 0.18), this.groundMeshY(x, z - 0.18));
       for (let i = 0; i <= n; i++) {
         const p = curve.getPointAt(i / n), t = curve.getTangentAt(i / n), nx = -t.z * r.w / 2, nz = t.x * r.w / 2;
         for (let j = 0; j <= C; j++) {
           const f = 1 - 2 * j / C, x = p.x + nx * f, z = p.z + nz * f;
           const y = hAt(x, z); pos.push(x, y, z); uvs.push(x / PATH_TILE, (-z + SLOPE_UV * y) / PATH_TILE);   // 비탈에서 흙길 무늬 늘어남 방지
+          edge.push((1 - Math.abs(f)) * r.w / 2);   // 가장자리까지 거리
         }
         if (i) for (let j = 0; j < C; j++) { const a = (i - 1) * (C + 1) + j, b = a + C + 1; idx.push(a, a + 1, b, a + 1, b + 1, b); }
       }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setIndex(idx); g.computeVertexNormals();
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setAttribute('edgeDist', new THREE.Float32BufferAttribute(edge, 1)); g.setIndex(idx); g.computeVertexNormals();
       add(g, M.road ?? M.sand, 0, 0.02, 0);
       for (const [x, z] of [r.pts[0], r.pts[r.pts.length - 1]]) disc(r.w / 2, M.road ?? M.sand, x, 0.02, z, PATH_TILE);   // 둥근 끝
     }
@@ -214,21 +254,45 @@ export class World {
   async loadProps(props) {
     for (const o of this.propObjects) this.scene.remove(o);
     this.colliders = this.colliders.filter(c => !this.propColliders.includes(c));
-    this.propObjects = []; this.propColliders = [];
+    this.propObjects = []; this.propColliders = []; this.spinners = [];
+    // 크리스마스 맵에만 더하는 소품 (assets/themes/christmas/props-extra.json: 고양이 눈사람 등). 맵 편집 데이터에는 안 들어감
+    const baseCount = props.length;
+    if (THEME) {
+      this.themeExtras ??= await fetch(new URL(`../assets/themes/${THEME}/props-extra.json`, import.meta.url), { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : {})).catch(() => ({}));
+      props = props.concat(this.themeExtras.props ?? []);
+    }
+    // 테마 맵에서 빼는 기본 소품 (겨울: 땅에 떨어진 사과, 키 큰 풀 대부분, 붐비는 나무 몇 그루). "에셋@x,z" 로 지정
+    const hidden = new Set(this.themeExtras?.hide ?? []);
     if (!props.length) return;
     await loadCatalog();
     const token = this.propsToken = {};
-    const objs = await Promise.all(props.map(item => makeProp(item).catch(error => { console.warn(error); return null; })));
+    const objs = await Promise.all(props.map(item => (hidden.has(`${item.asset}@${item.x},${item.z}`) ? null : makeProp(item).catch(error => { console.warn(error); return null; }))));
     if (token !== this.propsToken) return;   // 그 사이 다시 불러왔으면 버림
     props.forEach((item, i) => {
       const obj = objs[i]; if (!obj) return;
-      obj.userData.propIndex = i; obj.position.y = this.propY(item); this.scene.add(obj); this.propObjects.push(obj);
+      if (i < baseCount) obj.userData.propIndex = i; else obj.userData.themeExtra = true;
+      if (item.tint) obj.traverse(c => { if (c.isMesh) { c.material = c.material.clone(); c.material.color.set(item.tint); } });   // 색 살짝 입히기 (흰 눈 위 미니 눈사람이 묻히지 않게)
+      obj.position.y = this.propY(item); this.scene.add(obj); this.propObjects.push(obj);
+      const blades = obj.getObjectByName('blades'); if (blades) this.spinners.push(blades);   // 풍차 날개: 매 프레임 회전
       const box = propCollider(item);
       if (box) { this.propColliders.push(box); this.colliders.push(box); }
     });
+    this.ambient?.setProps(this.propObjects);
+    const tea = props.find(p => p.asset === 'grandma_tea_set');   // 사랑방 할머니는 테이블 세트를 따라 앉음
+    if (tea) this.placeGrandma(tea); else if (this.grandma) this.grandma.visible = false;
   }
+  async placeGrandma(item) {
+    this.grandmaReady ??= buildGrandma(); const g = this.grandma = await this.grandmaReady; if (!g) return;
+    if (!g.parent) this.scene.add(g);
+    const k = GRANDMA_OFFSET, ry = item.ry || 0, x = item.x + Math.sin(ry) * k, z = item.z + Math.cos(ry) * k;
+    g.position.set(x, this.propY(item), z); g.rotation.y = ry; g.visible = true;   // 할머니는 원래 크기 그대로 (앉는 높이가 정해져 있음)
+  }
+  /* 할머니에게 말 걸기: 웃으며 인사 (교배 메뉴를 열 때도) */
+  greetGrandma() { if (this.grandma?.visible) { this.grandma.userData.human.greet(); this.player.userData.human?.wave?.(); } }
   /* 에셋 높이: 지형 높이 + 마당 잔디 두께. 축대·계단은 경계에 걸치므로 아래층 높이에 세움 */
   propY(item) {
+    if (item.on) return this.propY(item.on) + (item.lift ?? 0);   // 다른 에셋 위에 올린 것 (예: 돌담 위 미니 눈사람)
     const low = item.asset === 'stone_retaining_wall' || item.asset === 'stone_wood_steps';
     const base = low ? Math.min(this.T(item.x, item.z - 2.2), this.T(item.x, item.z + 2.2)) : this.T(item.x, item.z);
     return base + this.groundY(item.x, item.z);
@@ -244,7 +308,7 @@ export class World {
     // 장소 주변·흙길에는 나무를 심지 않음 (장소 위치가 바뀌어도 따라감)
     const P = this.layout.places, around = (p, hw, hd) => [p.x - hw, p.x + hw, p.z - hd, p.z + hd];
     const keepOut = [
-      around(P.home, PEN_MAX.w / 2 + 1, PEN_MAX.d / 2 + 3), around(P.breed, 5, 6), around(P.shop, 6, 6), around(P.dex, 6, 6),
+      around(P.home, PEN_MAX.w / 2 + 1, PEN_MAX.d / 2 + 3), around(P.breed, 5, 6), around(P.dex, 6, 6),
       [P.neighbors.x - 30, P.neighbors.x + 30, P.neighbors.z - 5, P.neighbors.z + 6],
       ...this.layout.paths.map(p => around(p, p.w / 2, p.d / 2)),
       ...(this.layout.plazas ?? []).map(q => around(q, q.r, q.r)),
@@ -315,7 +379,7 @@ export class World {
   buildBuildings() {
     const P = this.layout.places;
     this.house(P.dex.x, P.dex.z, 5.8, 4, 0xf1ead5, 0x8daf9c, '📖 유전 도서관', 'dex');
-    this.house(P.shop.x, P.shop.z, 6.5, 4.6, 0xfbeed1, 0xe58a6a, '🛍️ 동물샵', 'shop');
+    // 동물샵은 없앰 (2026-12-01) — 자리에는 풍차가 들어감, 판매는 고양이 상세에서
     this.house(P.breed.x, P.breed.z, 5.4, 4, 0xffe0e6, 0xf08a9b, '💞 교배집', 'breed');
   }
 
@@ -401,7 +465,8 @@ export class World {
     // 뒤쪽 가운데 열린 집 (정면 = 문 쪽)
     const houseId = this.penHouse?.[id] || look.house || GARDEN.house, he = catalogEntry(houseId);
     // 집 회전(키아트처럼 광장 쪽으로 살짝 돌림): 집 = penHouseRy, 우리집 = look.hry. 회전한 바닥 크기로 마당 뒤쪽에 붙임
-    const hry = (id === 'mine' ? look.hry : this.penHouseRy?.[id]) || 0;
+    // 2026-12-02: 집을 뒤 울타리에 딱 붙임. 비스듬히 돌리면 집 뒤에 틈이 생겨 고양이가 숨어 버려서 정면으로 세움
+    const hry = 0;
     const HS = assetScale(houseId) * hsc;
     let hw2 = 5, hd2 = 5, hcx = 0, hcz = 0;
     if (he) {
@@ -412,10 +477,11 @@ export class World {
       }
       hw2 = a1 - a0; hd2 = b1 - b0; hcx = (a0 + a1) / 2; hcz = (b0 + b1) / 2;
     }
-    const hz = z0 + 0.9 + hd2 / 2 - hcz;
+    const BACK = z0 + inset + 0.12;   // 뒤 울타리 바로 앞
+    const hz = BACK + hd2 / 2 - hcz;
     const house = he && propNow({ asset: houseId, x: cx - hcx, z: hz, s: hsc, ry: hry });
     if (house) { house.position.y = LAWN; shared(house); }
-    const houseFront = z0 + 0.9 + hd2, houseBack = z0 + 0.9;
+    const houseFront = BACK + hd2, houseBack = BACK;
     // 디딤돌·나무·덤불 같은 장식은 자동으로 놓지 않음: 편집 모드에서 직접 배치
     const lb = label(name, { scale: 0.95 }); lb.position.set(cx, 7.6, z0 + 0.8); g.add(lb);
     g.userData.ownedTextures = new Set([lb.material.map]);
@@ -620,7 +686,7 @@ export class World {
       this.litterLabel=null;this.litterKey=null;this.penSign=null;this.penSignKey=null;
       const home=this.layout.places.home;
       this.buildPen('mine',home.x,home.z,12+(level-1)*.8,9+(level-1)*.3,`🏠 우리 집 Lv.${level}`,level>=5?0xe0e8b9:0xf5e6b8);
-      this.buildLitterTray();this.penLevel=level;
+      this.buildLitterTray();this.penLevel=level;this.ambient?.setHouses();
       for(const o of this.catObjs.values())if(o.pen==='mine'){o.shelterId=null;o.partnerId=null;o.moving=false;o.activity='idle';o.wait=2;}
       if(!segmentClear(this.player.position,this.player.position,this.colliders)){
         const start=this.player.position.clone();let moved=false;
@@ -774,13 +840,14 @@ export class World {
     this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.ray.setFromCamera(this.ndc, this.camera);
     const catRoots = [...this.catObjs.values()].map((c) => c.holder);
-    const hits = this.ray.intersectObjects([...catRoots, ...this.npcAvatars, this.litterTray, ...(this.clickables || [])], true);
+    const hits = this.ray.intersectObjects([...catRoots, ...this.npcAvatars, this.litterTray, ...(this.clickables || []), ...(this.grandma?.visible ? [this.grandma] : [])], true);
     for (const h of hits) {
       let o = h.object;
       while (o) {
         if (o.userData.cleanCatId) { this.hooks.onClean?.(o.userData.cleanCatId); return; }
         if (o.userData.catId) { this.hooks.onCat?.(o.userData.catId); return; }
         if (o.userData.npcId) { this.hooks.onZone?.('npc:' + o.userData.npcId, true); return; }
+        if (o.userData.grandma) { this.greetGrandma(); this.hooks.onZone?.('breed', true); return; }
         if (o.userData.zoneId) { this.hooks.onZone?.(o.userData.zoneId, true); return; }
         o = o.parent;
       }
@@ -858,6 +925,8 @@ export class World {
   frame() {
     if(document.hidden||this.suspended){this.clock.getDelta();return;}
     const dt = Math.min(0.1, this.clock.getDelta()), t = this.clock.elapsedTime;
+    for (const s of this.spinners || []) s.rotation.z -= dt * 0.7;
+    this.ambient?.update(dt, t, this.player?.position);
     if (!this.editor) this.movePlayer(dt, t);
     const followed = this.catObjs.get(this.followCatId);
     const anchor = this.editor ? this.editor.focus : followed ? followed.holder.position : this.player.position;
@@ -869,7 +938,9 @@ export class World {
     const rect=this.canvas.getBoundingClientRect();
     this.hooks.onPenAnchor?.({x:rect.left+(marker.x+1)*rect.width/2,y:rect.top+(1-marker.y)*rect.height/2,visible:Math.abs(marker.x)<1&&Math.abs(marker.y)<1&&marker.z>-1&&marker.z<1});
     this.updateCats(dt, t);
-    for (const av of this.npcAvatars) { if (av.userData.npcModel) { av.userData.human.update(dt); continue; } av.userData.inner.position.y = Math.sin(t * 2 + av.position.x) * (av.userData.human ? 0.01 : 0.03); av.userData.head.rotation.z = Math.sin(t * 1.3 + av.position.x) * 0.06; }
+    this.grandma?.userData.human.update(dt);
+    this.npcEnv ??= { T: (x, z) => this.T(x, z), free: (x, z) => !this.colliders.some(c => x > c[0] - 0.35 && x < c[1] + 0.35 && z > c[2] - 0.35 && z < c[3] + 0.35) };   // NPC 걸어다닐 때 쓰는 높이·막힘 검사
+    for (const av of this.npcAvatars) { if (av.userData.npcModel) { av.userData.human.update(dt, this.npcEnv); continue; } av.userData.inner.position.y = Math.sin(t * 2 + av.position.x) * (av.userData.human ? 0.01 : 0.03); av.userData.head.rotation.z = Math.sin(t * 1.3 + av.position.x) * 0.06; }
     for (const p of this.pulsers) { const s = 1 + Math.sin(t * 3) * 0.12; p.scale.set(s, s, 1); }
     if (!this.editor) this.checkZones(); else this.editor.frame?.(dt, t);
     this.renderer.render(this.scene, this.camera);

@@ -1,6 +1,7 @@
 // 맵 배치 데이터. assets/map-layout.json이 있으면 그 배치로, 없으면 원래 마을 배치(DEFAULT_LAYOUT)로 맵을 만듦.
 // 기능(교배·판매·돌봄·저장)은 여기 들어 있지 않음. 장소의 위치만 바뀌고 메뉴·도착 판정은 장소를 따라감.
-export const LAYOUT_URL = new URL('../assets/map-layout.json', import.meta.url).href;
+import { mapAsset } from './maps.js';
+export const LAYOUT_URL = mapAsset('map-layout.json');   // 편집기: 고른 맵(?map=)의 assets/maps/<id>/map-layout.json
 
 // 걸어 다닐 수 있는 마을 범위 (키아트 v2 비율에 맞춰 넓힘)
 export const MAP_BOUNDS = Object.freeze({ minX: -40, maxX: 40, minZ: -34, maxZ: 27 });
