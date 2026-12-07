@@ -10,7 +10,7 @@ export const MAPS = {
   },
   main: {
     label: '팀 정식 맵',
-    note: '팀 저장소 main · 커밋 e868fe4 (12-05) · 플레이 nogarinogarsia.github.io/symbiosis/play/',
+    note: '팀 저장소 main · 커밋 0204a17 (12-08) · 플레이 nogarinogarsia.github.io/symbiosis/play/?exhibition=1',
     dir: 'maps/main/', theme: '',
     target: 'godot/assets/web/map-layout.json (main)',
   },

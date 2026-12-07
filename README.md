@@ -10,7 +10,7 @@
 | 맵 (`?map=`) | 출처 | 데이터 위치 | 반영할 곳 |
 |---|---|---|---|
 | `road` 북쪽 길 넓힌 맵 | `nogarinogarsia/symbiosis` · `zioJH/symbiosis-preview` `widen-north-world-road` `312ec06` (12-07) | `assets/maps/road/` | 그 브랜치의 `godot/assets/web/map-layout.json` |
-| `main` 팀 정식 맵 | `nogarinogarsia/symbiosis` `main` `e868fe4` (12-05) · 플레이 nogarinogarsia.github.io/symbiosis/play/ | `assets/maps/main/` | `main`의 `godot/assets/web/map-layout.json` |
+| `main` 팀 정식 맵 | `nogarinogarsia/symbiosis` `main` `0204a17` (12-08, 맵은 93b4bb1) · 플레이 nogarinogarsia.github.io/symbiosis/play/?exhibition=1 | `assets/maps/main/` | `main`의 `godot/assets/web/map-layout.json` |
 | `christmas` 크리스마스 맵 | `cookiepobi/symbiosis` `godot-christmas-npc-261205` `ed524ad` (12-06) · 플레이 cookiepobi.github.io/symbiosis/play/?theme=christmas | `assets/maps/christmas/` + `assets/themes/christmas/` | 그 브랜치의 `godot/assets/web/map-layout.json` |
 
 각 맵 폴더에 `map-layout.json`(배치)과 `catalog.json`(그 빌드의 소품 목록)이 있고, 모델 파일은 `assets/models/props/`를 함께 씁니다.
