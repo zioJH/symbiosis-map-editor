@@ -1,47 +1,47 @@
 {
-    "pack_sha256":  "80fa939d222a700f447999468fa6edb7cafc9d48f697b4bf5e0ccea16d298231",
-    "pack_size":  285601032,
+    "pack_sha256":  "f59a805bb37249609317ca1ef866358e114ab85477cd1bc1958ebe86aa627f3e",
+    "pack_size":  285598488,
     "parts":  [
                   {
-                      "url":  "index.pck.0?v=80fa939d222a",
+                      "url":  "index.pck.0?v=f59a805bb372",
                       "size":  95000000
                   },
                   {
-                      "url":  "index.pck.1?v=80fa939d222a",
+                      "url":  "index.pck.1?v=f59a805bb372",
                       "size":  95000000
                   },
                   {
-                      "url":  "index.pck.2?v=80fa939d222a",
+                      "url":  "index.pck.2?v=f59a805bb372",
                       "size":  95000000
                   },
                   {
-                      "url":  "index.pck.3?v=80fa939d222a",
-                      "size":  601032
+                      "url":  "index.pck.3?v=f59a805bb372",
+                      "size":  598488
                   }
               ],
     "compressed_parts":  [
                              {
-                                 "url":  "index.pck.0.gz?v=80fa939d222a",
+                                 "url":  "index.pck.0.gz?v=f59a805bb372",
                                  "size":  95000000,
                                  "transfer_size":  88970638
                              },
                              {
-                                 "url":  "index.pck.1.gz?v=80fa939d222a",
+                                 "url":  "index.pck.1.gz?v=f59a805bb372",
                                  "size":  95000000,
                                  "transfer_size":  92961547
                              },
                              {
-                                 "url":  "index.pck.2.gz?v=80fa939d222a",
+                                 "url":  "index.pck.2.gz?v=f59a805bb372",
                                  "size":  95000000,
-                                 "transfer_size":  94348898
+                                 "transfer_size":  94348920
                              },
                              {
-                                 "url":  "index.pck.3.gz?v=80fa939d222a",
-                                 "size":  601032,
-                                 "transfer_size":  483846
+                                 "url":  "index.pck.3.gz?v=f59a805bb372",
+                                 "size":  598488,
+                                 "transfer_size":  481094
                              }
                          ],
-    "compressed_size":  276764929,
+    "compressed_size":  276762199,
     "wasm_size":  39514754,
     "wasm_compressed_size":  10114291
 }
