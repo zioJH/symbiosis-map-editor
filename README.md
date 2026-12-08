@@ -2,7 +2,8 @@
 
 실제 게임(Godot 4.7 웹 빌드)에 편집 모드를 넣은 것이라, 플레이 화면과 똑같이 보이는 상태에서 소품을 옮깁니다.
 
-- 편집기: https://ziojh.github.io/symbiosis-map-editor/ (주소에 `edit=1`이 자동으로 붙음)
+- 플레이(일반 게임, 수정한 맵 반영): https://ziojh.github.io/symbiosis-map-editor/ · 모바일 https://ziojh.github.io/symbiosis-map-editor/mobile/ (play/ 와 같은 빌드)
+- 편집기: https://ziojh.github.io/symbiosis-map-editor/?edit=1 (주소에 `edit=1`을 붙여야 편집 모드)
 - 플레이(편집기 없이 일반 게임, 수정한 맵 반영): https://ziojh.github.io/symbiosis-map-editor/play/ · 모바일 https://ziojh.github.io/symbiosis-map-editor/play/mobile/ (편집기와 같은 빌드 파일을 공유)
 - 기준 게임: `nogarinogarsia/symbiosis` `main` 커밋 `f459fef` (12-08, NPC 등급·개발 패널·미니게임 갱신 포함)
 - 저장 파일: 게임이 읽는 `godot/assets/web/map-layout.json` 형식 그대로
